@@ -15,7 +15,7 @@ Run `aw`, `bd`, and `git` directly in the workspace terminal (all tools are pre-
   - Before Wave 1, run targeted `aw probe <roles-needed>` once (e.g., `aw probe core ui crud`) to verify real `stream-json` + read-only tool-use readiness in parallel across the pools you are about to use (populates `~/.cache/aw/health.json`, 30-min TTL).
   - Active/succeeding workers automatically renew health via passive heartbeats (zero redundant probing while a model is running smoothly), while `STALLED` / `RATE_LIMITED` / failed probes automatically trigger a 30-min cooldown so `aw spawn --role` and `aw handoff` route around unhealthy candidates.
   - `aw routes` is lazy and zero-I/O by default; pass `aw routes --health` (`-H`) on demand to view cached health badges.
-- **Worktree Dependencies, Symlinks & `.env` (`.aw.json`)**: `aw spawn` automatically symlinks gitignored `node_modules` / `.venv` / `venv` from the main repo and idempotently registers bare symlink names in `.git/info/exclude` (preventing false violations with trailing-slash `.gitignore` rules like `node_modules/`). For monorepos, Prisma, or `.env` copying, add a `.aw.json` at repo root (or pass `--setup "<cmd>"`):
+- **Worktree Dependencies, Symlinks & `.env` (`.aw.json`)**: `aw spawn` automatically symlinks gitignored `node_modules` / `.venv` / `venv` from the main repo and idempotently registers bare symlink names in `.git/info/exclude` (preventing false violations with trailing-slash `.gitignore` rules like `node_modules/`). When `--allow` explicitly includes JS dependency manifests (`package.json`, `pnpm-lock.yaml`, etc.), `aw` automatically isolates `node_modules` (running `pnpm install --offline` if available) instead of symlinking main's `node_modules`, preventing `pnpm` from mutating main repo dependencies. For monorepos, Prisma, or `.env` copying, add a `.aw.json` at repo root (or pass `--setup "<cmd>"`):
   ```json
   {
     "setup_cmd": "pnpm install --offline",
@@ -28,14 +28,15 @@ Run `aw`, `bd`, and `git` directly in the workspace terminal (all tools are pre-
 
 Assign `--role` by **technical complexity & failure risk**—not just directory names (inspect via `aw routes` or override in `~/.config/aw/routes.json`). Do NOT force a tricky stateful/concurrency module onto a weaker role solely to spread pools; high-risk logic belongs on `core` to avoid multi-round review rework.
 
-| Role (`--role`) | Default Pool & Model | Best For | Failover Handoff Chain (`aw handoff`) |
+| Role (`--role`) | Default Pool, Model & Effort | Best For | Failover Handoff Chain (`aw handoff`) |
 | --- | --- | --- | --- |
-| `core` | `codex` / `gpt-6.2-sol` | Strongly-typed core logic, concurrency/locking, billing/credit/security state machines, complex stateful adapters, hard debugging | `agy/claude-sonnet-5-5-medium` -> `agy/claude-opus-5-5-medium` -> `codebuddy/deepseek-v4.1-flash` |
-| `ui` | `agy` / `gemini-4-neon-medium` | Frontend UI/UX, cross-file integration glue/gateways (e.g. MCP/HTTP routers), large-context synthesis, docs | `agy/claude-sonnet-5-5-medium` -> `codebuddy/deepseek-v4.1-flash` -> `codebuddy/kimi-k3.1-pro` |
-| `crud` | `codebuddy` / `deepseek-v4.1-flash` (auto-fb: `kimi-k3.1-pro`) | Routine APIs, CLI commands, thin contract-driven adapters, forms, standard integration tests, boilerplate | `codebuddy/kimi-k3.1-pro` -> `agy/gemini-3.8-flash-high` |
-| `test` | `agy` / `gemini-3.8-flash-high` | Standalone unit tests, edge cases, helper scripts (fast & low cost) | `codebuddy/deepseek-v4.1-flash` -> `codex/gpt-6-luna` |
+| `core` | `codex` / `gpt-6.2-sol` (`effort: high`) | Strongly-typed core logic, concurrency/locking, billing/credit/security state machines, complex stateful adapters, hard debugging | `agy/claude-sonnet-5-5-medium` -> `agy/claude-opus-5-5-medium` -> `codebuddy/deepseek-v4.1-flash (high)` |
+| `ui` | `agy` / `gemini-4-neon-medium` | Frontend UI/UX, cross-file integration glue/gateways (e.g. MCP/HTTP routers), large-context synthesis, docs | `agy/claude-sonnet-5-5-medium` -> `codebuddy/deepseek-v4.1-flash (medium)` -> `codebuddy/kimi-k3.1-pro (medium)` |
+| `crud` | `codebuddy` / `deepseek-v4.1-flash` (`effort: high`, auto-fb: `kimi-k3.1-pro`) | Routine APIs, CLI commands, thin contract-driven adapters, forms, standard integration tests, boilerplate | `codebuddy/kimi-k3.1-pro (high)` -> `agy/gemini-3.8-flash-high` |
+| `test` | `codebuddy` / `deepseek-v4.1-flash` (`effort: high`, auto-fb: `kimi-k3.1-pro`) | Standalone unit tests, edge cases, helper scripts (fast & high value) | `agy/gemini-3.8-flash-high` -> `codex/gpt-6-luna (medium)` |
 
-- **Heterogeneous Cross-Review (`aw review <name>`)**: Never self-review. `codex`-authored diffs are screened by `agy/gemini-3.8-flash-high`; `agy`/`codebuddy`-authored diffs are screened by `codex/codex-auto-review`.
+- **Per-Task Reasoning Effort Override**: Pass `--effort <low|medium|high|xhigh>` to `aw spawn` or `aw handoff` when a specific task warrants dialing reasoning up (e.g. gnarly concurrency debugging) or down (e.g. simple boilerplate). `aw` translates it automatically (`codex` -> `-c model_reasoning_effort=...`, `codebuddy`/`agy` -> `--effort ...`).
+- **Heterogeneous Cross-Review (`aw review <name>`)**: Never self-review. `codex`-authored diffs are screened by `codebuddy/deepseek-v4.1-flash (high)` (fallback: `agy/gemini-3.8-flash-high` -> `codebuddy/kimi-k3.1-pro`); `agy`/`codebuddy`-authored diffs are screened by `codex/codex-auto-review (high)` (fallback: `codex/gpt-6-luna (medium)` -> third pool). On reviewer timeout/error/`UNKNOWN`, `aw review` automatically fails over across the heterogeneous chain (recording cooldown on timeout/error; pass `--no-fallback` to disable).
 
 ## Mode Selection (Automatic)
 
@@ -86,7 +87,7 @@ Workers MUST NEVER modify frozen contracts or files outside `--allow`. If a work
 
 3. **Monitor, Gate, Retry In-Place, Stop, or Handoff Across Pools**
    - Wait for events with `aw wait --any` (watches only currently `RUNNING` workers so previously `IDLE` workers do not short-circuit it; use `aw wait --running` to wait for all running workers; inspect with `aw ls` / `aw logs <name> --last`).
-   - **Worktree Isolation & Stall Protection**: Every worker runs with an isolated `pre-commit` hook blocking commits outside its assigned worktree, role-aware turn timeouts (`core=720s`, `ui/crud=600s`, `test=540s`, override via `--timeout` / `AW_TURN_TIMEOUT`), and automatic idle-stall detection (`AW_IDLE_TIMEOUT=240s` → marks `STALLED` and cleans up both runner and child agent process groups).
+   - **Worktree Isolation, Early Stall & Dirty-Timeout Protection**: Every worker runs with defense-in-depth `pre-commit`, `prepare-commit-msg` (blocks even `git commit --no-verify`), and `pre-push` guards in both `.agent-workers/hooks/` and main repo `.git/hooks/` blocking commits outside its assigned worktree; role-aware turn timeouts (`core=720s`, `ui/crud=600s`, `test=540s`, override via `--timeout` / `AW_TURN_TIMEOUT`); early cold-start zero-progress stall detection (`AW_COLD_START_IDLE_TIMEOUT=120s` with 2× cooldown before meaningful output/file writes, full `AW_IDLE_TIMEOUT=240s` once active); and `TIMED_OUT_DIRTY` classification when a turn times out with completed/partial files already in the worktree (inspect via `aw check <name>` or resume to commit instead of redoing work).
    - When a worker becomes `IDLE`, run the zero-token hard gate:
      ```bash
      aw check <name>
@@ -113,7 +114,7 @@ Workers MUST NEVER modify frozen contracts or files outside `--allow`. If a work
 5. **Exception-Driven Merging, Post-Merge Main Regression & Living `docs/progress.md`**
    - Run `aw report --run-check` at the end of every wave.
    - **Mandatory Human Gate (ALWAYS STOP)** before merging whenever ANY of the following holds:
-     - Any exception exists (`FAILED` / `STALLED` / `RATE_LIMITED`, out-of-bounds paths, touched sensitive/contract files, main repo dirty/drift, failed verify, `REJECT`/`UNKNOWN` review, or escalated review disagreement); OR
+     - Any exception exists (`FAILED` / `TIMED_OUT_DIRTY` / `STALLED` / `RATE_LIMITED`, out-of-bounds paths, touched sensitive/contract files, main repo dirty/drift, failed verify, `REJECT`/`UNKNOWN` review, or escalated review disagreement); OR
      - The wave is the **final delivery wave** of the project/iteration.
      - Present a crisp 1-screen **Architect Brief** (Exceptions Requiring Attention + 1-2 line Compliant Workers summary; never dump raw diffs) and wait for human approval.
    - **Clean Intermediate Wave Auto-Advance**: If an intermediate wave has **ZERO exceptions** (every worker `IDLE`, 0 violations, 0 sensitive/contract files touched, `aw check PASS`, `aw review PASS`, `main` clean), Leader may proceed directly to merge:
@@ -122,7 +123,7 @@ Workers MUST NEVER modify frozen contracts or files outside `--allow`. If a work
      ```
      (`aw merge` aborts cleanly on conflict and auto-closes any linked `--bead`.)
    - **Mandatory Post-Merge Main Regression**: After merging ANY wave into `main`, Leader MUST immediately run the project's full build / typecheck / test suite on `main` before spawning the next wave. If post-merge regression fails, **STOP immediately** and report the failure to the human architect.
-   - **Architect-Maintained Living Progress Doc (`docs/progress.md`)**: After every merged wave passes main regression, Leader concisely updates `docs/progress.md` (committed to `main`) from a **whole-project architectural perspective**—never raw commit logs—covering:
+   - **Architect-Maintained Living Progress Doc (`docs/progress.md`)**: After every merged wave passes main regression, Leader concisely updates `docs/progress.md` (committed to `main`) from a **whole-project architectural perspective**—never raw commit logs (`aw merge` and `aw report` automatically emit `[REMINDER]` whenever `docs/progress.md` is missing or behind `HEAD`)—covering:
      - Overall Wave / Milestone progress checklist
      - Landed modules & how system architecture / data flow evolved this wave
      - Key architecture & safety invariants verified

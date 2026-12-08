@@ -30,7 +30,7 @@
 - **零 I/O 懒加载路由查看**：`aw routes` 默认纯静态零 I/O；按需传 `aw routes --health`（`-H`）才只读展示健康徽章。
 
 ### 2. Worktree 依赖、软链与 `.env` 初始化（`.aw.json`）
-- `aw spawn` 默认自动软链主仓库中被 `.gitignore` 忽略的 `node_modules` / `.venv` / `venv`，并自动将无斜杠路径幂等写入 `.git/info/exclude`（避免与 `.gitignore` 中 `node_modules/` 带斜杠规则冲突导致误报越界）。
+- `aw spawn` 默认自动软链主仓库中被 `.gitignore` 忽略的 `node_modules` / `.venv` / `venv`，并自动将无斜杠路径幂等写入 `.git/info/exclude`（避免与 `.gitignore` 中 `node_modules/` 带斜杠规则冲突导致误报越界）。当 `--allow` 显式包含 JS 依赖清单（`package.json`、`pnpm-lock.yaml` 等，含 Monorepo 子包）时，`aw` 会自动隔离 `node_modules`（优先 `pnpm install --offline`），防止 `pnpm` 反向改写主仓库依赖。
 - 对于 Monorepo、Prisma 或需要拷贝 `.env.local` 的全栈项目，在仓库根目录放置 `.aw.json`（或通过 `aw spawn --setup "<cmd>"` 临时覆盖）：
   ```json
   {
@@ -46,14 +46,15 @@
 
 按**技术复杂度与出错风险**（而非目录名）分配 `--role`（可通过 `aw routes` 查看，或在 `~/.config/aw/routes.json` 覆盖）。**不要为了硬摊配额把高风险并发/有状态模块丢给弱模型**，避免多轮审查返工。
 
-| 角色 (`--role`) | 默认订阅池与模型 | 适用场景 | 限频/卡死接力链 (`aw handoff`) |
+| 角色 (`--role`) | 默认订阅池、模型与推理力度 | 适用场景 | 限频/卡死接力链 (`aw handoff`) |
 | :--- | :--- | :--- | :--- |
-| **`core`** | `codex` / `gpt-6.2-sol` | 强类型核心逻辑、并发锁、资金/计费/安全状态机、复杂有状态适配器、疑难 Debug | `agy/claude-sonnet-5-5-medium` → `agy/claude-opus-5-5-medium` → `codebuddy/deepseek-v4.1-flash` |
-| **`ui`** | `agy` / `gemini-4-neon-medium` | 前端 UI/UX、跨多文件集成网关/路由（如 MCP/HTTP 路由）、大上下文整合、文档 | `agy/claude-sonnet-5-5-medium` → `codebuddy/deepseek-v4.1-flash` → `codebuddy/kimi-k3.1-pro` |
-| **`crud`** | `codebuddy` / `deepseek-v4.1-flash` *(过载自动降级 `kimi-k3.1-pro`)* | 常规 API、CLI 命令、薄契约适配器、表单、标准集成测试、模板代码 | `codebuddy/kimi-k3.1-pro` → `agy/gemini-3.8-flash-high` |
-| **`test`** | `agy` / `gemini-3.8-flash-high` | 独立单元测试、边界用例、辅助脚本（快且低耗） | `codebuddy/deepseek-v4.1-flash` → `codex/gpt-6-luna` |
+| **`core`** | `codex` / `gpt-6.2-sol` (`effort: high`) | 强类型核心逻辑、并发锁、资金/计费/安全状态机、复杂有状态适配器、疑难 Debug | `agy/claude-sonnet-5-5-medium` → `agy/claude-opus-5-5-medium` → `codebuddy/deepseek-v4.1-flash (high)` |
+| **`ui`** | `agy` / `gemini-4-neon-medium` | 前端 UI/UX、跨多文件集成网关/路由（如 MCP/HTTP 路由）、大上下文整合、文档 | `agy/claude-sonnet-5-5-medium` → `codebuddy/deepseek-v4.1-flash (medium)` → `codebuddy/kimi-k3.1-pro (medium)` |
+| **`crud`** | `codebuddy` / `deepseek-v4.1-flash` (`effort: high`*, 过载自动降级 `kimi-k3.1-pro`*) | 常规 API、CLI 命令、薄契约适配器、表单、标准集成测试、模板代码 | `codebuddy/kimi-k3.1-pro (high)` → `agy/gemini-3.8-flash-high` |
+| **`test`** | `codebuddy` / `deepseek-v4.1-flash` (`effort: high`*, 过载自动降级 `kimi-k3.1-pro`*) | 独立单元测试、边界用例、辅助脚本（快且高性价比） | `agy/gemini-3.8-flash-high` → `codex/gpt-6-luna (medium)` |
 
-- **异构交叉审查（`aw review <name>`）**：绝不自己审自己。`codex` 写的代码由 `agy/gemini-3.8-flash-high` 初筛；`agy` / `codebuddy` 写的代码由 `codex/codex-auto-review` 初筛。
+- **按任务覆盖推理力度（`--effort`）**：`aw spawn` 与 `aw handoff` 均支持 `--effort <low|medium|high|xhigh>`，由 `aw` 自动翻译到各家 CLI 参数（`codex` → `-c model_reasoning_effort=...`，`codebuddy`/`agy` → `--effort ...` 或改写模型 tier 后缀）。
+- **异构交叉审查与自动故障切换（`aw review <name>`）**：绝不自己审自己。`codex` 写的代码主审 `codebuddy/deepseek-v4.1-flash (high)`（备选 `agy/gemini-3.8-flash-high` → `codebuddy/kimi-k3.1-pro`）；`agy` / `codebuddy` 写的代码主审 `codex/codex-auto-review (high)`（备选 `codex/gpt-6-luna (medium)` → 第三池）。审查者超时/报错/`UNKNOWN` 时自动无缝切换下一异构审查者（报错/超时同时记入健康冷却；可传 `--no-fallback` 关闭）。
 
 ---
 
@@ -106,9 +107,10 @@ Worker **严禁**修改冻结契约或 `--allow` 白名单外的文件。若执�
 
 ### 3. 监控、硬门禁、隔离防护与上下文保鲜
 - **等待事件**：`aw wait --any`（仅盯启动时仍在 `RUNNING` 的 Worker，不会被旧 `IDLE` 短路；`aw wait --running` 等全部运行中 Worker），配合 `aw ls` / `aw logs <name> --last` 查看进度。
-- **隔离与 6 层超时阶梯**：
-  - 每个 Worker 自动挂载独立 `pre-commit` 钩子，禁止向主仓库与兄弟 worktree 提交（同时放行 `/tmp` 单测临时仓）；
-  - 探针 `60s` < 空闲假死熔断 `AW_IDLE_TIMEOUT=240s`（标 `STALLED` 并强杀双进程组 + 触发 30m 冷却）< 验证/审查 `300s` < 按角色单轮总超时（`core=720s` / `ui,crud=600s` / `test=540s`）< `aw wait=900s`。
+- **纵深隔离、冷启动早停与超时分级**：
+  - 每个 Worker 在 `.agent-workers/hooks/` 与主仓库 `.git/hooks/` 双层幂等安装 `pre-commit`、`prepare-commit-msg`（连 `git commit --no-verify` 也拦）与 `pre-push` 守卫，禁止向主仓库与兄弟 worktree 越狱提交/推送（不影响人类正常操作，且放行 `/tmp` 单测临时仓）；
+  - 超时阶梯：探针 `60s` < **冷启动零进展早停 `AW_COLD_START_IDLE_TIMEOUT=120s`**（产生 ≥2KB 有效输出或文件变更前生效，触发 `2×` 冷却）< 常规空闲假死熔断 `AW_IDLE_TIMEOUT=240s`（标 `STALLED` 并强杀双进程组）< 验证/审查 `300s` < 按角色单轮总超时（`core=720s` / `ui,crud=600s` / `test=540s`）< `aw wait=900s`；
+  - **脏工作区超时分级（`TIMED_OUT_DIRTY`）**：单轮超时时若 worktree 已有改动文件，精准标记为 `TIMED_OUT_DIRTY`（而非笼统 `FAILED`），提示先 `aw check` 或 `aw send` 续跑收尾，同时仍列为异常项阻止误自动合并。
 - **0 Token 硬门禁（`aw check <name>`）**：检查越界路径、主干漂移/脏状态、敏感契约文件与 `verify_cmd`。失败时**不销毁重建**，直接 `aw send <name>` 在原上下文内原地修复。
 - **症状驱动的上下文保鲜（取代机械按轮次切）**：
   - **立即切换（不等第 6 轮）**：遇 `RATE_LIMITED` / `STALLED`、同一错误连卡 ≥2 轮、修 A 坏 B 振荡或明显失忆 → 直接 `aw handoff <name> [--force]` 同分支无缝换池。
@@ -126,9 +128,9 @@ Worker **严禁**修改冻结契约或 `--allow` 白名单外的文件。若执�
 ### 5. 异常驱动合并、强制主干回归与活文档 `docs/progress.md`
 - 每波次结束执行 `aw report --run-check`。
 - **强制停机等人拍板（满足任一即停）**：
-  - 存在任意异常（`FAILED`/`STALLED`/`RATE_LIMITED`、越界路径、改了敏感/契约文件、主仓库脏/漂移、`verify` 失败、`REJECT`/`UNKNOWN` 审查、审查分歧升级）；或
+  - 存在任意异常（`FAILED`/`TIMED_OUT_DIRTY`/`STALLED`/`RATE_LIMITED`、越界路径、改了敏感/契约文件、主仓库脏/漂移、`verify` 失败、`REJECT`/`UNKNOWN` 审查、审查分歧升级）；或
   - 当前是项目/迭代的**最终交付 Wave**。
   - 向你呈报一屏 **Architect Brief**（高亮例外 + 合规 Worker 1~2 行摘要，绝不倾倒原始 diff），等你批准后执行 `aw merge <name> --auto-commit --delete`。
 - **中间 Wave 零异常自动推进**：若中间波次 **0 异常**（全部 `IDLE`、0 越界、0 敏感文件改动、`aw check PASS`、`aw review PASS`、主干干净），Leader 可直接 `aw merge` 合入（冲突会自动 `git merge --abort` 保护主工作区）。
 - **强制主干全量回归**：每次合并进 `main` 后，Leader **必须立即在 `main` 跑全量构建/类型检查/测试**，不绿立刻停机上报。
-- **维护全局活文档 `docs/progress.md`**：每波次合入并通过主干回归后，Leader 从**全项目架构视角**（绝非流水账 commit log）更新 `docs/progress.md` 并提交到 `main`，记录：整体波次里程碑、本波次落地模块与架构/数据流演进、已验证的核心不变量、延后技术债与审查备注、以及当前已验证的 `main` 基线数据。
+- **维护全局活文档 `docs/progress.md`**：每波次合入并通过主干回归后，Leader 从**全项目架构视角**（绝非流水账 commit log）更新 `docs/progress.md` 并提交到 `main`（存在 `docs/architecture.md` 时，`aw merge` 与 `aw report` 会自动检测缺失/落后并输出 `[REMINDER]` 提醒），记录：整体波次里程碑、本波次落地模块与架构/数据流演进、已验证的核心不变量、延后技术债与审查备注、以及当前已验证的 `main` 基线数据。

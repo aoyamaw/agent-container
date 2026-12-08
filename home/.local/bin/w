@@ -51,11 +51,11 @@ RATE_LIMIT_RE = re.compile(
 DEFAULT_ROUTES = {
     "core": {
         "desc": "Core logic, strongly-typed backend/algorithms, hard debugging",
-        "primary": {"backend": "codex", "model": "gpt-6.2-sol"},
+        "primary": {"backend": "codex", "model": "gpt-6.2-sol", "effort": "high"},
         "fallbacks": [
             {"backend": "agy", "model": "claude-sonnet-5-5-medium"},
             {"backend": "agy", "model": "claude-opus-5-5-medium"},
-            {"backend": "codebuddy", "model": "deepseek-v4.1-flash"},
+            {"backend": "codebuddy", "model": "deepseek-v4.1-flash", "effort": "high"},
         ],
     },
     "ui": {
@@ -63,24 +63,24 @@ DEFAULT_ROUTES = {
         "primary": {"backend": "agy", "model": "gemini-4-neon-medium"},
         "fallbacks": [
             {"backend": "agy", "model": "claude-sonnet-5-5-medium"},
-            {"backend": "codebuddy", "model": "deepseek-v4.1-flash"},
-            {"backend": "codebuddy", "model": "kimi-k3.1-pro"},
+            {"backend": "codebuddy", "model": "deepseek-v4.1-flash", "effort": "medium"},
+            {"backend": "codebuddy", "model": "kimi-k3.1-pro", "effort": "medium"},
         ],
     },
     "crud": {
         "desc": "Routine APIs, forms, glue code, boilerplate (saves Codex/AGY 5h quota)",
-        "primary": {"backend": "codebuddy", "model": "deepseek-v4.1-flash", "fallback_model": "kimi-k3.1-pro"},
+        "primary": {"backend": "codebuddy", "model": "deepseek-v4.1-flash", "effort": "high", "fallback_model": "kimi-k3.1-pro"},
         "fallbacks": [
-            {"backend": "codebuddy", "model": "kimi-k3.1-pro"},
+            {"backend": "codebuddy", "model": "kimi-k3.1-pro", "effort": "high"},
             {"backend": "agy", "model": "gemini-3.8-flash-high"},
         ],
     },
     "test": {
-        "desc": "Unit tests, edge cases, helper scripts (fast & low cost)",
-        "primary": {"backend": "agy", "model": "gemini-3.8-flash-high"},
+        "desc": "Unit tests, edge cases, helper scripts (fast & high value)",
+        "primary": {"backend": "codebuddy", "model": "deepseek-v4.1-flash", "effort": "high", "fallback_model": "kimi-k3.1-pro"},
         "fallbacks": [
-            {"backend": "codebuddy", "model": "deepseek-v4.1-flash"},
-            {"backend": "codex", "model": "gpt-6-luna"},
+            {"backend": "agy", "model": "gemini-3.8-flash-high"},
+            {"backend": "codex", "model": "gpt-6-luna", "effort": "medium"},
         ],
     },
 }
@@ -92,20 +92,72 @@ DEFAULT_ROLE_TIMEOUTS = {
     "test": 540,
 }
 DEFAULT_IDLE_TIMEOUT = 240
+DEFAULT_COLD_START_IDLE_TIMEOUT = 120
 DEFAULT_REVIEW_DIFF_CHARS = 48000
 DEFAULT_HEALTH_TTL = 1800
 DEFAULT_COOLDOWN_TTL = 1800
 DEFAULT_PROBE_TIMEOUT = 60
 DEFAULT_VERIFY_TIMEOUT = 300
+JS_DEP_MANIFESTS = ("package.json", "pnpm-lock.yaml", "package-lock.json", "yarn.lock")
+AVOIDED_MODEL_PREFIXES = (
+    ("codebuddy", "glm-", "known silent-stall / 0-file-write issue on CodeBuddy; avoid for now and use deepseek-v4.1-flash or kimi-k3.1-pro"),
+)
+
+
+def avoided_model_reason(backend: str | None, model: str | None) -> str | None:
+    if not backend or not model:
+        return None
+    m_low = model.lower()
+    for b, prefix, reason in AVOIDED_MODEL_PREFIXES:
+        if backend == b and m_low.startswith(prefix):
+            return reason
+    return None
 
 DEFAULT_REVIEW_ROUTES = {
-    # Heterogeneous cross-review: never let the same provider self-review
-    "codex": {"backend": "agy", "model": "gemini-3.8-flash-high"},
-    "agy": {"backend": "codex", "model": "codex-auto-review"},
-    "codebuddy": {"backend": "codex", "model": "codex-auto-review"},
-    "pi": {"backend": "codex", "model": "codex-auto-review"},
-    "claude": {"backend": "codex", "model": "codex-auto-review"},
+    # Heterogeneous cross-review with automatic failover chains (never self-review)
+    "codex": {
+        "primary": {"backend": "codebuddy", "model": "deepseek-v4.1-flash", "effort": "high"},
+        "fallbacks": [
+            {"backend": "agy", "model": "gemini-3.8-flash-high"},
+            {"backend": "codebuddy", "model": "kimi-k3.1-pro", "effort": "high"},
+        ],
+    },
+    "agy": {
+        "primary": {"backend": "codex", "model": "codex-auto-review", "effort": "high"},
+        "fallbacks": [
+            {"backend": "codex", "model": "gpt-6-luna", "effort": "medium"},
+            {"backend": "codebuddy", "model": "deepseek-v4.1-flash", "effort": "high"},
+        ],
+    },
+    "codebuddy": {
+        "primary": {"backend": "codex", "model": "codex-auto-review", "effort": "high"},
+        "fallbacks": [
+            {"backend": "codex", "model": "gpt-6-luna", "effort": "medium"},
+            {"backend": "agy", "model": "gemini-3.8-flash-high"},
+        ],
+    },
+    "pi": {
+        "primary": {"backend": "codex", "model": "codex-auto-review", "effort": "high"},
+        "fallbacks": [
+            {"backend": "codex", "model": "gpt-6-luna", "effort": "medium"},
+            {"backend": "codebuddy", "model": "deepseek-v4.1-flash", "effort": "high"},
+        ],
+    },
+    "claude": {
+        "primary": {"backend": "codex", "model": "codex-auto-review", "effort": "high"},
+        "fallbacks": [
+            {"backend": "codex", "model": "gpt-6-luna", "effort": "medium"},
+            {"backend": "codebuddy", "model": "deepseek-v4.1-flash", "effort": "high"},
+        ],
+    },
 }
+
+
+def normalize_review_route(spec: dict) -> tuple[dict, list[dict]]:
+    """Accept either {primary, fallbacks} or legacy flat {backend, model, effort}."""
+    if "primary" in spec and isinstance(spec["primary"], dict):
+        return spec["primary"], list(spec.get("fallbacks") or [])
+    return spec, []
 
 
 def load_routes() -> dict:
@@ -276,7 +328,12 @@ def get_effective_model_health(
     return "stale", entry
 
 
-def probe_single_model(backend: str, model: str | None, timeout_s: int = DEFAULT_PROBE_TIMEOUT) -> dict:
+def probe_single_model(
+    backend: str,
+    model: str | None,
+    timeout_s: int = DEFAULT_PROBE_TIMEOUT,
+    effort: str | None = None,
+) -> dict:
     """Run a real stream-json + read-only tool-use probe identical to aw spawn execution."""
     token = f"AW_PROBE_{uuid.uuid4().hex[:10].upper()}"
     tmp_dir = Path(tempfile.mkdtemp(prefix="aw-probe-"))
@@ -292,6 +349,7 @@ def probe_single_model(backend: str, model: str | None, timeout_s: int = DEFAULT
         fake_worker = {
             "backend": backend,
             "model": model,
+            "effort": effort,
             "fallback_model": None,
             "session_id": str(tmp_dir / "probe.pi.jsonl") if backend == "pi" else (str(uuid.uuid4()) if backend == "claude" else None),
         }
@@ -407,34 +465,72 @@ def ensure_git_exclude(repo_root: Path, entry: str) -> None:
             f.write(f"{entry}\n")
 
 
-def ensure_worker_hooks(base: Path) -> Path:
-    hooks_dir = base / "hooks"
-    hooks_dir.mkdir(parents=True, exist_ok=True)
-    pre_commit = hooks_dir / "pre-commit"
-    script = """#!/usr/bin/env bash
+def _worker_guard_snippet(hook_name: str, chain_common: bool) -> str:
+    chain_block = ""
+    if chain_common:
+        chain_block = f"""
+common_dir="$(git rev-parse --git-common-dir 2>/dev/null || true)"
+this_dir="$(cd "$(dirname "$0")" && pwd)"
+if [ -n "$common_dir" ]; then
+  real_common="$(realpath "$common_dir/hooks" 2>/dev/null || echo "$common_dir/hooks")"
+  real_this="$(realpath "$this_dir" 2>/dev/null || echo "$this_dir")"
+  if [ "$real_common" != "$real_this" ] && [ -x "$common_dir/hooks/{hook_name}" ]; then
+    exec "$common_dir/hooks/{hook_name}" "$@"
+  fi
+fi
+"""
+    return f"""#!/usr/bin/env bash
+# AW-WORKTREE-GUARD
 set -euo pipefail
-if [ -n "${AW_WORKTREE:-}" ] && [ -n "${AW_REPO_ROOT:-}" ]; then
+if [ -n "${{AW_WORKTREE:-}}" ] && [ -n "${{AW_REPO_ROOT:-}}" ]; then
   current_top="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
   real_top="$(realpath "$current_top" 2>/dev/null || echo "$current_top")"
   real_wt="$(realpath "$AW_WORKTREE" 2>/dev/null || echo "$AW_WORKTREE")"
   real_main="$(realpath "$AW_REPO_ROOT" 2>/dev/null || echo "$AW_REPO_ROOT")"
   sibling_prefix="$real_main/.agent-workers/worktrees/"
-  if [ "$real_top" = "$real_main" ] || { [[ "$real_top" == "$sibling_prefix"* ]] && [ "$real_top" != "$real_wt" ]; }; then
-    echo "ERROR [aw]: Worker '${AW_WORKER_NAME:-unknown}' is forbidden from committing outside its assigned worktree." >&2
+  if [ "$real_top" = "$real_main" ] || {{ [[ "$real_top" == "$sibling_prefix"* ]] && [ "$real_top" != "$real_wt" ]; }}; then
+    echo "ERROR [aw:{hook_name}]: Worker '${{AW_WORKER_NAME:-unknown}}' is forbidden from mutating git outside its assigned worktree." >&2
     echo "  Attempted repo   : $real_top" >&2
     echo "  Assigned worktree: $real_wt" >&2
     exit 1
   fi
 fi
-common_dir="$(git rev-parse --git-common-dir 2>/dev/null || true)"
-if [ -n "$common_dir" ] && [ -x "$common_dir/hooks/pre-commit" ]; then
-  exec "$common_dir/hooks/pre-commit" "$@"
-fi
-exit 0
+{chain_block}exit 0
 """
-    if not pre_commit.exists() or pre_commit.read_text(encoding="utf-8", errors="ignore") != script:
-        pre_commit.write_text(script, encoding="utf-8")
-        os.chmod(pre_commit, 0o755)
+
+
+def ensure_worker_hooks(base: Path) -> Path:
+    hooks_dir = base / "hooks"
+    hooks_dir.mkdir(parents=True, exist_ok=True)
+    # Install pre-commit, prepare-commit-msg (blocks even `git commit --no-verify`), and pre-push.
+    for hook_name in ("pre-commit", "prepare-commit-msg", "pre-push"):
+        hook_path = hooks_dir / hook_name
+        script = _worker_guard_snippet(hook_name, chain_common=True)
+        if not hook_path.exists() or hook_path.read_text(encoding="utf-8", errors="ignore") != script:
+            hook_path.write_text(script, encoding="utf-8")
+            os.chmod(hook_path, 0o755)
+
+    # Also install a defense-in-depth guard in the main repo's git hooks dir so even
+    # if a worker subshell clears GIT_CONFIG_*, committing/pushing inside main is still blocked.
+    repo_root = base.parent
+    res = run_git(["rev-parse", "--git-common-dir"], repo_root, check=False)
+    if res.returncode == 0 and res.stdout.strip():
+        common_hooks = Path(res.stdout.strip())
+        if not common_hooks.is_absolute():
+            common_hooks = (repo_root / common_hooks).resolve()
+        common_hooks = common_hooks / "hooks"
+        common_hooks.mkdir(parents=True, exist_ok=True)
+        for hook_name in ("pre-commit", "prepare-commit-msg", "pre-push"):
+            main_hook = common_hooks / hook_name
+            guard_script = _worker_guard_snippet(hook_name, chain_common=False)
+            if not main_hook.exists():
+                main_hook.write_text(guard_script, encoding="utf-8")
+                os.chmod(main_hook, 0o755)
+            else:
+                existing = main_hook.read_text(encoding="utf-8", errors="ignore")
+                if "# AW-WORKTREE-GUARD" in existing and existing != guard_script:
+                    main_hook.write_text(guard_script, encoding="utf-8")
+                    os.chmod(main_hook, 0o755)
     return hooks_dir
 
 
@@ -543,9 +639,22 @@ def init_session_id(base: Path, name: str, backend: str, turn: int = 0) -> str |
     return None  # codex / agy / codebuddy assign session/conversation ID on first turn
 
 
+AGY_TIER_RE = re.compile(r"-(low|medium|high|xhigh)$")
+
+
+def normalize_agy_model_and_effort(model: str | None, effort: str | None) -> tuple[str | None, str | None]:
+    """Rewrite tier-suffixed agy model IDs when --effort is specified to avoid agy's conflict error."""
+    if not effort:
+        return model, None
+    if model and AGY_TIER_RE.search(model):
+        return AGY_TIER_RE.sub(f"-{effort}", model), None
+    return model, effort
+
+
 def build_agent_cmd(w: dict, prompt: str, is_resume: bool, last_msg_path: Path) -> list[str]:
     backend = w["backend"]
     model = w.get("model")
+    effort = w.get("effort")
     fallback_model = w.get("fallback_model")
     sid = w.get("session_id")
 
@@ -554,11 +663,15 @@ def build_agent_cmd(w: dict, prompt: str, is_resume: bool, last_msg_path: Path) 
             cmd = ["codex", "exec", "resume", "--json", "--dangerously-bypass-approvals-and-sandbox", "-o", str(last_msg_path)]
             if model:
                 cmd += ["-m", model]
+            if effort:
+                cmd += ["-c", f'model_reasoning_effort="{effort}"']
             cmd += [sid, prompt]
             return cmd
         cmd = ["codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "-o", str(last_msg_path)]
         if model:
             cmd += ["-m", model]
+        if effort:
+            cmd += ["-c", f'model_reasoning_effort="{effort}"']
         cmd.append(prompt)
         return cmd
 
@@ -570,9 +683,12 @@ def build_agent_cmd(w: dict, prompt: str, is_resume: bool, last_msg_path: Path) 
         return cmd
 
     if backend == "agy":
+        agy_model, agy_effort = normalize_agy_model_and_effort(model, effort)
         cmd = ["agy", "-p", prompt, "--mode", "accept-edits", "--dangerously-skip-permissions", "--output-format", "stream-json"]
-        if model:
-            cmd += ["--model", model]
+        if agy_model:
+            cmd += ["--model", agy_model]
+        if agy_effort:
+            cmd += ["--effort", agy_effort]
         if is_resume and sid:
             cmd += ["--conversation", str(sid)]
         return cmd
@@ -581,6 +697,8 @@ def build_agent_cmd(w: dict, prompt: str, is_resume: bool, last_msg_path: Path) 
         cmd = ["codebuddy", "-p", "--permission-mode", "bypassPermissions", "--output-format", "stream-json"]
         if model:
             cmd += ["--model", model]
+        if effort:
+            cmd += ["--effort", effort]
         if fallback_model:
             cmd += ["--fallback-model", fallback_model]
         if is_resume and sid:
@@ -788,6 +906,9 @@ def cmd_internal_run(args: argparse.Namespace) -> None:
     })
     turn_timeout = resolve_turn_timeout(w)
     idle_timeout = int(os.environ.get("AW_IDLE_TIMEOUT", str(DEFAULT_IDLE_TIMEOUT)))
+    cold_start_idle = int(os.environ.get("AW_COLD_START_IDLE_TIMEOUT", str(DEFAULT_COLD_START_IDLE_TIMEOUT)))
+    wt_path = Path(w["worktree"])
+    initial_files_count = len(changed_files(wt_path, w["base_branch"])) if wt_path.exists() else 0
 
     w["status"] = "RUNNING"
     w["pid"] = os.getpid()
@@ -801,6 +922,8 @@ def cmd_internal_run(args: argparse.Namespace) -> None:
 
     timed_out = False
     stalled = False
+    stall_reason = ""
+    stall_cooldown_mult = 1
     stopped_by_signal = False
     proc_holder: dict[str, subprocess.Popen | None] = {"proc": None}
 
@@ -818,10 +941,12 @@ def cmd_internal_run(args: argparse.Namespace) -> None:
     with log_path.open("w", encoding="utf-8") as lf:
         lf.write(
             f"# turn={turn} backend={w['backend']} model={w.get('model') or 'default'} "
-            f"resume={is_resume} timeout={turn_timeout}s idle_timeout={idle_timeout}s started={now_iso()}\n"
+            f"effort={w.get('effort') or 'default'} resume={is_resume} timeout={turn_timeout}s "
+            f"idle_timeout={idle_timeout}s cold_start_idle={cold_start_idle}s started={now_iso()}\n"
         )
         lf.write(f"# cmd={' '.join(safe_cmd)}\n\n")
         lf.flush()
+        header_size = log_path.stat().st_size if log_path.exists() else 0
         proc = subprocess.Popen(
             cmd,
             cwd=w["worktree"],
@@ -838,7 +963,11 @@ def cmd_internal_run(args: argparse.Namespace) -> None:
         start_ts = time.monotonic()
         last_growth_ts = start_ts
         last_heartbeat_ts = 0.0
-        last_size = log_path.stat().st_size if log_path.exists() else 0
+        last_files_check_ts = start_ts
+        last_size = header_size
+        made_meaningful_progress = False
+        positive_timeouts = [t for t in (turn_timeout, idle_timeout, cold_start_idle) if t > 0]
+        poll_interval = min(2.0, max(0.2, (min(positive_timeouts) / 4.0))) if positive_timeouts else 2.0
 
         rc: int | None = None
         while True:
@@ -850,12 +979,15 @@ def cmd_internal_run(args: argparse.Namespace) -> None:
                 cur_size = log_path.stat().st_size
             except OSError:
                 cur_size = last_size
+            output_bytes = max(0, cur_size - header_size)
             if cur_size > last_size:
                 last_size = cur_size
                 last_growth_ts = now_m
+                if output_bytes >= 2048:
+                    made_meaningful_progress = True
                 # Passive live heartbeat: active log output refreshes model health cache
                 # so new spawns on the same model never re-probe unnecessarily.
-                if cur_size >= 512 and (now_m - start_ts) >= 5 and (now_m - last_heartbeat_ts) >= 60:
+                if output_bytes >= 512 and (now_m - start_ts) >= 5 and (now_m - last_heartbeat_ts) >= 60:
                     record_model_health(
                         w["backend"],
                         w.get("model"),
@@ -865,15 +997,31 @@ def cmd_internal_run(args: argparse.Namespace) -> None:
                     )
                     last_heartbeat_ts = now_m
 
+            if not made_meaningful_progress and (now_m - last_files_check_ts) >= 15 and wt_path.exists():
+                last_files_check_ts = now_m
+                if len(changed_files(wt_path, w["base_branch"])) > initial_files_count:
+                    made_meaningful_progress = True
+
             if stopped_by_signal:
                 break
             if turn_timeout > 0 and (now_m - start_ts) >= turn_timeout:
                 timed_out = True
                 break
-            if idle_timeout > 0 and (now_m - last_growth_ts) >= idle_timeout:
+            effective_idle = idle_timeout
+            is_cold_start = False
+            if not made_meaningful_progress and cold_start_idle > 0:
+                if effective_idle <= 0 or cold_start_idle < effective_idle:
+                    effective_idle = cold_start_idle
+                    is_cold_start = True
+            if effective_idle > 0 and (now_m - last_growth_ts) >= effective_idle:
                 stalled = True
+                if is_cold_start:
+                    stall_reason = f"cold-start zero-progress stall (no meaningful output/writes for {effective_idle}s)"
+                    stall_cooldown_mult = 2
+                else:
+                    stall_reason = f"no log output for {effective_idle}s (stalled)"
                 break
-            time.sleep(2)
+            time.sleep(poll_interval)
 
         if rc is None:
             kill_pgid_or_pid(proc.pid, signal.SIGTERM)
@@ -886,7 +1034,7 @@ def cmd_internal_run(args: argparse.Namespace) -> None:
                 lf.write("\n# [aw] worker stopped by leader signal\n")
                 rc = 143
             elif stalled:
-                lf.write(f"\n# [aw] worker stalled (no log output for {idle_timeout}s)\n")
+                lf.write(f"\n# [aw] worker stalled ({stall_reason})\n")
                 rc = 125
             else:
                 lf.write(f"\n# [aw] turn timed out after {turn_timeout}s\n")
@@ -906,18 +1054,27 @@ def cmd_internal_run(args: argparse.Namespace) -> None:
         w["last_error"] = "stopped by leader"
     elif stalled:
         w["status"] = "STALLED"
-        w["last_error"] = f"no log output for {idle_timeout}s (stalled); run 'aw handoff' to switch model."
+        w["last_error"] = f"{stall_reason}; run 'aw handoff {w['name']}' to switch model."
         record_model_health(
             w["backend"],
             w.get("model"),
             "stalled",
             source="worker_exit",
-            cooldown_s=cooldown_ttl_seconds(),
-            detail=f"worker '{w['name']}' stalled after {idle_timeout}s idle",
+            cooldown_s=cooldown_ttl_seconds() * stall_cooldown_mult,
+            detail=f"worker '{w['name']}' {stall_reason}",
         )
     elif timed_out:
-        w["status"] = "FAILED"
-        w["last_error"] = f"turn timed out after {turn_timeout}s"
+        dirty_files = changed_files(wt_path, w["base_branch"]) if wt_path.exists() else []
+        wt_porcelain = run_git(["status", "--porcelain"], wt_path, check=False).stdout.strip() if wt_path.exists() else ""
+        if dirty_files or wt_porcelain:
+            w["status"] = "TIMED_OUT_DIRTY"
+            w["last_error"] = (
+                f"turn timed out after {turn_timeout}s with {len(dirty_files)} changed file(s) in worktree; "
+                f"run 'aw check {w['name']}' or resume with 'aw send {w['name']} \"Verify and commit your changes.\"'."
+            )
+        else:
+            w["status"] = "FAILED"
+            w["last_error"] = f"turn timed out after {turn_timeout}s (no files changed)"
     elif rate_limited and rc != 0:
         w["status"] = "RATE_LIMITED"
         w["last_error"] = "Detected rate limit / quota cap in output; run 'aw handoff' to switch pool."
@@ -1012,12 +1169,14 @@ def resolve_route(
     role: str | None,
     backend: str | None,
     model: str | None,
+    effort: str | None = None,
     base: Path | None = None,
     auto_probe: bool = False,
     respect_health: bool = True,
-) -> tuple[str, str | None, str | None]:
+) -> tuple[str, str | None, str | None, str | None]:
     routes = load_routes()
     fallback_model = None
+    resolved_effort = effort
     if role:
         spec = routes.get(role)
         if not spec:
@@ -1030,6 +1189,11 @@ def resolve_route(
                     cb = cand["backend"]
                     cm = cand.get("model")
                     cfb = cand.get("fallback_model")
+                    ce = effort or cand.get("effort")
+                    avoid_reason = avoided_model_reason(cb, cm)
+                    if avoid_reason:
+                        print(f"[aw] role={role}: skipping avoided model {model_key(cb, cm)} ({avoid_reason})", file=sys.stderr)
+                        continue
                     state, entry = get_effective_model_health(cb, cm, base)
                     if state == "cooldown":
                         rem = max(1, int(((entry or {}).get("cooldown_until_ts", 0) - time.time()) / 60))
@@ -1038,7 +1202,7 @@ def resolve_route(
                         continue
                     if state in ("unknown", "stale") and auto_probe:
                         print(f"[aw] role={role}: probing {model_key(cb, cm)} (no fresh health cache)...", file=sys.stderr)
-                        probe_res = probe_single_model(cb, cm)
+                        probe_res = probe_single_model(cb, cm, effort=ce)
                         if probe_res.get("status") != "healthy":
                             print(f"[aw] role={role}: probe failed for {model_key(cb, cm)} ({probe_res.get('status')}); trying next candidate", file=sys.stderr)
                             continue
@@ -1046,18 +1210,34 @@ def resolve_route(
                         print(f"[aw] role={role}: auto-routed to healthy fallback {model_key(cb, cm)}", file=sys.stderr)
                     elif state in ("unknown", "stale") and not auto_probe:
                         print(f"[aw] hint: no fresh health cache for {model_key(cb, cm)}; run 'aw probe' before large waves.", file=sys.stderr)
-                    return cb, cm, cfb
+                    return cb, cm, cfb, ce
                 print(f"[aw] warn: all candidates for role={role} are in cooldown; falling back to primary {model_key(primary['backend'], primary.get('model'))}", file=sys.stderr)
             backend = primary["backend"]
             if not model:
                 model = primary.get("model")
             fallback_model = primary.get("fallback_model")
+            if not resolved_effort:
+                resolved_effort = primary.get("effort")
         elif backend == primary["backend"] and not model:
             model = primary.get("model")
             fallback_model = primary.get("fallback_model")
+            if not resolved_effort:
+                resolved_effort = primary.get("effort")
     if not backend:
         backend = "codex"
-    return backend, model, fallback_model
+    avoid_reason = avoided_model_reason(backend, model)
+    if avoid_reason:
+        print(f"[aw] warn: {model_key(backend, model)} is currently avoided ({avoid_reason})", file=sys.stderr)
+    return backend, model, fallback_model, resolved_effort
+
+
+def format_route_entry(spec: dict) -> str:
+    s = f"{spec['backend']}/{spec.get('model') or 'default'}"
+    if spec.get("effort"):
+        s += f" [effort:{spec['effort']}]"
+    if spec.get("fallback_model"):
+        s += f" (auto-fb:{spec['fallback_model']})"
+    return s
 
 
 def format_health_badge(backend: str, model: str | None, base: Path | None = None) -> str:
@@ -1095,28 +1275,36 @@ def cmd_routes(args: argparse.Namespace) -> None:
     print("=== Role Routing Table (Cost-per-Solved-Task Optimized) ===")
     for role, spec in routes.items():
         p = spec["primary"]
-        p_str = f"{p['backend']}/{p.get('model') or 'default'}"
-        if p.get("fallback_model"):
-            p_str += f" (auto-fb:{p['fallback_model']})"
+        p_str = format_route_entry(p)
         if show_health:
             badge = format_health_badge(p["backend"], p.get("model"), base)
             fbs = " -> ".join(
-                f"{fb['backend']}/{fb.get('model') or 'default'} {format_health_badge(fb['backend'], fb.get('model'), base)}"
+                f"{format_route_entry(fb)} {format_health_badge(fb['backend'], fb.get('model'), base)}"
                 for fb in spec.get("fallbacks", [])
             )
-            print(f"  {role:<6} : {p_str:<46} {badge:<18} | handoff: {fbs}")
+            print(f"  {role:<6} : {p_str:<54} {badge:<18} | handoff: {fbs}")
         else:
-            fbs = " -> ".join(f"{fb['backend']}/{fb.get('model') or 'default'}" for fb in spec.get("fallbacks", []))
-            print(f"  {role:<6} : {p_str:<48} | handoff: {fbs}")
+            fbs = " -> ".join(format_route_entry(fb) for fb in spec.get("fallbacks", []))
+            print(f"  {role:<6} : {p_str:<56} | handoff: {fbs}")
         print(f"           {spec.get('desc', '')}")
     print("\n=== Heterogeneous Cross-Review Defaults ===")
-    for author_backend, rev in DEFAULT_REVIEW_ROUTES.items():
+    for author_backend, raw_rev in DEFAULT_REVIEW_ROUTES.items():
         if author_backend in ("codex", "agy", "codebuddy"):
+            rev, rev_fbs = normalize_review_route(raw_rev)
+            r_str = format_route_entry(rev)
             if show_health:
                 rbadge = format_health_badge(rev["backend"], rev.get("model"), base)
-                print(f"  authored by {author_backend:<10} -> reviewed by {rev['backend']}/{rev['model']:<22} {rbadge}")
+                fb_str = " -> ".join(
+                    f"{format_route_entry(fb)} {format_health_badge(fb['backend'], fb.get('model'), base)}"
+                    for fb in rev_fbs
+                )
+                print(f"  authored by {author_backend:<10} -> {r_str:<38} {rbadge:<18} | fallback: {fb_str}")
             else:
-                print(f"  authored by {author_backend:<10} -> reviewed by {rev['backend']}/{rev['model']}")
+                fb_str = " -> ".join(format_route_entry(fb) for fb in rev_fbs)
+                print(f"  authored by {author_backend:<10} -> {r_str:<38} | fallback: {fb_str}")
+    print("\n=== Avoided Models (Do Not Use For Now) ===")
+    for b, prefix, reason in AVOIDED_MODEL_PREFIXES:
+        print(f"  {b}/{prefix}* : {reason}")
     if show_health:
         print(f"\nOverride file (optional): ~/.config/aw/routes.json | Health cache: {health_cache_path()}")
     else:
@@ -1140,7 +1328,7 @@ def cmd_probe(args: argparse.Namespace) -> None:
 
     target_roles = list(args.roles) if args.roles else list(routes.keys())
     seen: set[tuple[str, str | None]] = set()
-    targets: list[tuple[str, str | None, str]] = []
+    targets: list[tuple[str, str | None, str | None, str]] = []
 
     for role in target_roles:
         spec = routes.get(role)
@@ -1150,38 +1338,40 @@ def cmd_probe(args: argparse.Namespace) -> None:
         key = (p["backend"], p.get("model"))
         if key not in seen:
             seen.add(key)
-            targets.append((p["backend"], p.get("model"), f"role:{role}"))
+            targets.append((p["backend"], p.get("model"), p.get("effort"), f"role:{role}"))
         if args.all:
             for fb in spec.get("fallbacks", []):
                 fkey = (fb["backend"], fb.get("model"))
                 if fkey not in seen:
                     seen.add(fkey)
-                    targets.append((fb["backend"], fb.get("model"), f"fallback:{role}"))
+                    targets.append((fb["backend"], fb.get("model"), fb.get("effort"), f"fallback:{role}"))
 
     if not args.roles and args.all:
-        for author, rev in DEFAULT_REVIEW_ROUTES.items():
+        for author, raw_rev in DEFAULT_REVIEW_ROUTES.items():
             if author in ("codex", "agy", "codebuddy"):
-                rkey = (rev["backend"], rev.get("model"))
-                if rkey not in seen:
-                    seen.add(rkey)
-                    targets.append((rev["backend"], rev.get("model"), "review"))
+                rev, rev_fbs = normalize_review_route(raw_rev)
+                for spec, lbl in [(rev, "review")] + [(fb, "review-fb") for fb in rev_fbs]:
+                    rkey = (spec["backend"], spec.get("model"))
+                    if rkey not in seen:
+                        seen.add(rkey)
+                        targets.append((spec["backend"], spec.get("model"), spec.get("effort"), lbl))
 
     results: list[dict] = []
-    to_probe: list[tuple[str, str | None, str]] = []
+    to_probe: list[tuple[str, str | None, str | None, str]] = []
 
-    for backend, model, label in targets:
+    for backend, model, effort, label in targets:
         if not args.force:
             state, entry = get_effective_model_health(backend, model, base)
             if state in ("active", "healthy"):
                 results.append({"label": label, "skipped": True, "state": state, **(entry or {"backend": backend, "model": model, "status": "healthy"})})
                 continue
-        to_probe.append((backend, model, label))
+        to_probe.append((backend, model, effort, label))
 
     if to_probe:
         if not args.json:
             print(f"Probing {len(to_probe)} model(s) in parallel (stream-json + real read-only tool check, timeout={args.timeout}s)...")
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(to_probe))) as ex:
-            futs = {ex.submit(probe_single_model, b, m, args.timeout): (b, m, lbl) for b, m, lbl in to_probe}
+            futs = {ex.submit(probe_single_model, b, m, args.timeout, eff): (b, m, lbl) for b, m, eff, lbl in to_probe}
             for fut in concurrent.futures.as_completed(futs):
                 _, _, lbl = futs[fut]
                 entry = fut.result()
@@ -1218,7 +1408,22 @@ def is_gitignored(repo_root: Path, rel_path: str) -> bool:
     return run_git(["check-ignore", "-q", rel_path], repo_root, check=False).returncode == 0
 
 
-def bootstrap_worktree(repo_root: Path, worktree: Path, setup_override: str | None, no_auto_deps: bool) -> None:
+def allows_js_dep_manifest(allowed_paths: list[str] | None) -> bool:
+    """True when an explicit --allow list permits editing JS dependency manifests (root or monorepo subpath)."""
+    if not allowed_paths:
+        return False
+    if any(path_allowed(manifest, allowed_paths) for manifest in JS_DEP_MANIFESTS):
+        return True
+    return any(Path(p.rstrip("/")).name in JS_DEP_MANIFESTS for p in allowed_paths)
+
+
+def bootstrap_worktree(
+    repo_root: Path,
+    worktree: Path,
+    setup_override: str | None,
+    no_auto_deps: bool,
+    allowed_paths: list[str] | None = None,
+) -> None:
     cfg = load_repo_config(repo_root)
     setup_cmd = setup_override if setup_override is not None else cfg.get("setup_cmd")
 
@@ -1234,14 +1439,47 @@ def bootstrap_worktree(repo_root: Path, worktree: Path, setup_override: str | No
             else:
                 shutil.copy2(src, dst)
 
+    isolate_node_modules = (
+        not setup_cmd
+        and not no_auto_deps
+        and cfg.get("isolate_deps_on_manifest", True)
+        and allows_js_dep_manifest(allowed_paths)
+        and (repo_root / "package.json").exists()
+    )
+    if isolate_node_modules:
+        print(
+            "[info] --allow includes JS dependency manifest(s); isolating worktree node_modules instead of symlinking main.",
+            file=sys.stderr,
+        )
+        if (repo_root / "pnpm-lock.yaml").exists() and shutil.which("pnpm"):
+            setup_cmd = "pnpm install --offline"
+        else:
+            print(
+                "[warn] skipping node_modules symlink to protect main repo; install deps inside the worktree or pass --setup.",
+                file=sys.stderr,
+            )
+
     symlink_paths = list(cfg.get("symlink_paths") or [])
     auto_symlink = cfg.get("auto_symlink_deps", True) and not no_auto_deps and not setup_cmd
     if auto_symlink and not symlink_paths:
         for cand in ("node_modules", ".venv", "venv"):
+            if cand == "node_modules" and isolate_node_modules:
+                continue
             if (repo_root / cand).exists() and is_gitignored(repo_root, cand):
                 symlink_paths.append(cand)
+        if (
+            not allowed_paths
+            and "node_modules" in symlink_paths
+            and (repo_root / "package.json").exists()
+        ):
+            print(
+                "[warn] symlinking main node_modules into unrestricted worktree; if editing package.json, pass --no-auto-deps or --setup 'pnpm install --offline'.",
+                file=sys.stderr,
+            )
 
     for rel in symlink_paths:
+        if rel.rstrip("/") == "node_modules" and isolate_node_modules:
+            continue
         src = repo_root / rel
         dst = worktree / rel
         if src.exists() and not dst.exists():
@@ -1298,10 +1536,11 @@ def cmd_spawn(args: argparse.Namespace) -> None:
         sys.exit(f"Error: worker '{name}' already exists. Use 'aw send {name}' or 'aw rm {name}'.")
 
     auto_probe = bool(args.auto_probe or os.environ.get("AW_AUTO_PROBE") == "1")
-    backend, model, fallback_model = resolve_route(
+    backend, model, fallback_model, effort = resolve_route(
         args.role,
         args.backend,
         args.model,
+        effort=args.effort,
         base=base,
         auto_probe=auto_probe,
         respect_health=not args.no_health_routing,
@@ -1318,8 +1557,9 @@ def cmd_spawn(args: argparse.Namespace) -> None:
     else:
         run_git(["worktree", "add", "-b", branch, str(worktree), base_branch], repo_root)
 
+    allowed = [p.strip() for p in (args.allow or "").split(",") if p.strip()]
     try:
-        bootstrap_worktree(repo_root, worktree, args.setup, args.no_auto_deps)
+        bootstrap_worktree(repo_root, worktree, args.setup, args.no_auto_deps, allowed_paths=allowed)
     except Exception as e:
         run_git(["worktree", "remove", "--force", str(worktree)], repo_root, check=False)
         if not branch_exists:
@@ -1334,12 +1574,12 @@ def cmd_spawn(args: argparse.Namespace) -> None:
         prompt = Path(args.prompt_file).read_text(encoding="utf-8")
 
     session_id = init_session_id(base, name, backend)
-    allowed = [p.strip() for p in (args.allow or "").split(",") if p.strip()]
     w = {
         "name": name,
         "role": args.role or "custom",
         "backend": backend,
         "model": model,
+        "effort": effort,
         "fallback_model": fallback_model,
         "tried": [{"backend": backend, "model": model}],
         "base_branch": base_branch,
@@ -1367,7 +1607,7 @@ def cmd_spawn(args: argparse.Namespace) -> None:
     save_worker(base, w)
     sync_bead(repo_root, args.bead, "start")
 
-    label = f"{backend}/{model or 'default'}"
+    label = f"{backend}/{model or 'default'}" + (f" [effort:{effort}]" if effort else "")
     if prompt:
         pid = launch_runner(repo_root, base, name, 1, prompt, is_resume=False)
         w["status"] = "RUNNING"
@@ -1405,7 +1645,7 @@ def cmd_send(args: argparse.Namespace) -> None:
     print(f"Sent turn {next_turn} to '{w['name']}' ({w['backend']}/{w.get('model') or 'default'}, resume={is_resume}, pid={pid})")
 
 
-def pick_next_fallback(w: dict, base: Path | None = None) -> tuple[str, str | None, str | None]:
+def pick_next_fallback(w: dict, base: Path | None = None) -> tuple[str, str | None, str | None, str | None]:
     routes = load_routes()
     role = w.get("role")
     tried = {(t.get("backend"), t.get("model")) for t in (w.get("tried") or [])}
@@ -1415,9 +1655,9 @@ def pick_next_fallback(w: dict, base: Path | None = None) -> tuple[str, str | No
     if role in routes:
         candidates.extend(routes[role].get("fallbacks", []))
     candidates.extend([
-        {"backend": "codex", "model": "gpt-6.2-sol"},
+        {"backend": "codex", "model": "gpt-6.2-sol", "effort": "high"},
         {"backend": "agy", "model": "claude-sonnet-5-5-medium"},
-        {"backend": "codebuddy", "model": "deepseek-v4.1-flash"},
+        {"backend": "codebuddy", "model": "deepseek-v4.1-flash", "effort": "medium"},
     ])
     untried = [c for c in candidates if (c["backend"], c.get("model")) not in tried]
     if not untried:
@@ -1426,9 +1666,9 @@ def pick_next_fallback(w: dict, base: Path | None = None) -> tuple[str, str | No
     for c in untried:
         state, _ = get_effective_model_health(c["backend"], c.get("model"), base)
         if state != "cooldown":
-            return c["backend"], c.get("model"), c.get("fallback_model")
+            return c["backend"], c.get("model"), c.get("fallback_model"), c.get("effort")
     c = untried[0]
-    return c["backend"], c.get("model"), c.get("fallback_model")
+    return c["backend"], c.get("model"), c.get("fallback_model"), c.get("effort")
 
 
 def cmd_stop(args: argparse.Namespace) -> None:
@@ -1465,12 +1705,15 @@ def cmd_handoff(args: argparse.Namespace) -> None:
         new_backend = w["backend"]
         new_model = w.get("model")
         new_fb = w.get("fallback_model")
+        new_effort = args.effort if args.effort is not None else w.get("effort")
     elif args.backend:
         new_backend = args.backend
         new_model = args.model
         new_fb = None
+        new_effort = args.effort
     else:
-        new_backend, new_model, new_fb = pick_next_fallback(w, base=base)
+        new_backend, new_model, new_fb, picked_effort = pick_next_fallback(w, base=base)
+        new_effort = args.effort if args.effort is not None else picked_effort
 
     wt = Path(w["worktree"])
     diff_stat = run_git(["diff", "--stat", f"{w['base_branch']}...HEAD"], wt, check=False).stdout.strip()
@@ -1500,6 +1743,7 @@ def cmd_handoff(args: argparse.Namespace) -> None:
 
     w["backend"] = new_backend
     w["model"] = new_model
+    w["effort"] = new_effort
     w["fallback_model"] = new_fb
     w["session_id"] = init_session_id(base, w["name"], new_backend, turn=next_turn)
     tried = w.get("tried") or []
@@ -1547,6 +1791,77 @@ def parse_review_verdict(output: str) -> str:
     return "UNKNOWN"
 
 
+def resolve_review_candidates(
+    author_backend: str,
+    override_backend: str | None,
+    override_model: str | None,
+    base: Path | None = None,
+    allow_fallback: bool = True,
+) -> list[dict]:
+    """Build ordered heterogeneous review candidates, deprioritizing cooled-down models."""
+    if override_backend or override_model:
+        raw_default = DEFAULT_REVIEW_ROUTES.get(author_backend, {"backend": "codex", "model": "codex-auto-review", "effort": "high"})
+        primary_default, fallbacks_default = normalize_review_route(raw_default)
+        explicit = {
+            "backend": override_backend or primary_default["backend"],
+            "model": override_model or (primary_default.get("model") if not override_backend else None),
+            "effort": primary_default.get("effort") if not override_backend else None,
+        }
+        return [explicit]
+
+    raw_spec = DEFAULT_REVIEW_ROUTES.get(
+        author_backend,
+        {"primary": {"backend": "codex", "model": "codex-auto-review", "effort": "high"}, "fallbacks": []},
+    )
+    primary, fallbacks = normalize_review_route(raw_spec)
+    ordered = [primary] + (fallbacks if allow_fallback else [])
+    healthy_first: list[dict] = []
+    cooled_last: list[dict] = []
+    seen: set[tuple[str, str | None]] = set()
+    for cand in ordered:
+        b = cand["backend"]
+        m = cand.get("model")
+        if b == author_backend:
+            continue
+        if (b, m) in seen:
+            continue
+        seen.add((b, m))
+        state, _ = get_effective_model_health(b, m, base)
+        if state == "cooldown":
+            cooled_last.append(cand)
+        else:
+            healthy_first.append(cand)
+    return healthy_first + cooled_last
+
+
+def build_review_cmd(rev_backend: str, rev_model: str | None, rev_effort: str | None, review_prompt: str) -> list[str]:
+    if rev_backend == "codex":
+        cmd = ["codex", "exec", "--sandbox", "read-only"]
+        if rev_model:
+            cmd += ["-m", rev_model]
+        if rev_effort:
+            cmd += ["-c", f'model_reasoning_effort="{rev_effort}"']
+        cmd.append(review_prompt)
+        return cmd
+    if rev_backend == "agy":
+        agy_model, agy_effort = normalize_agy_model_and_effort(rev_model, rev_effort)
+        cmd = ["agy", "-p", review_prompt, "--mode", "plan", "--output-format", "text"]
+        if agy_model:
+            cmd += ["--model", agy_model]
+        if agy_effort:
+            cmd += ["--effort", agy_effort]
+        return cmd
+    if rev_backend == "codebuddy":
+        cmd = ["codebuddy", "-p", "--permission-mode", "plan", "--output-format", "text"]
+        if rev_model:
+            cmd += ["--model", rev_model]
+        if rev_effort:
+            cmd += ["--effort", rev_effort]
+        cmd.append(review_prompt)
+        return cmd
+    raise ValueError(f"unsupported review backend '{rev_backend}'")
+
+
 def cmd_review(args: argparse.Namespace) -> None:
     repo_root = get_repo_root()
     base = ensure_state_dirs(repo_root)
@@ -1554,9 +1869,15 @@ def cmd_review(args: argparse.Namespace) -> None:
     if w["status"] == "RUNNING":
         sys.exit(f"Error: worker '{args.name}' is still RUNNING.")
 
-    rev_spec = DEFAULT_REVIEW_ROUTES.get(w["backend"], {"backend": "codex", "model": "codex-auto-review"})
-    rev_backend = args.backend or rev_spec["backend"]
-    rev_model = args.model or (rev_spec.get("model") if not args.backend else None)
+    candidates = resolve_review_candidates(
+        w["backend"],
+        args.backend,
+        args.model,
+        base=base,
+        allow_fallback=not getattr(args, "no_fallback", False),
+    )
+    if not candidates:
+        sys.exit(f"Error: no heterogeneous review candidates available for author backend '{w['backend']}'.")
 
     wt = Path(w["worktree"])
     chk = run_check_for_worker(repo_root, base, w)
@@ -1605,80 +1926,138 @@ def cmd_review(args: argparse.Namespace) -> None:
         else f"[COMPLETE DIFF: {len(combined_diff)} chars]"
     )
 
-    readonly_rule = (
-        "Do NOT edit any files and do NOT run shell commands; if the inline diff is marked [TRUNCATED], use built-in read-only file tools only.\n"
-        if rev_backend == "agy"
-        else "Do NOT edit any files or run mutating commands. If the inline diff is marked [TRUNCATED], you may use read-only inspection inside this worktree to read omitted lines before deciding.\n"
-    )
-    review_prompt = (
-        "You are an independent read-only code reviewer screening changes for a human architect.\n"
-        + readonly_rule
-        + "Scope & Contract Rules:\n"
-        f"- This worker is STRICTLY restricted to allowed_paths: {allowed_str}\n"
-        "- Do NOT reject the worker for architectural improvements that require editing frozen contracts or files outside allowed_paths; list those as Non-Blocking Notes instead.\n"
-        f"- {truncation_note}\n"
-        "Inspect the changes against the architecture/red-lines and reply concisely with:\n"
-        "1. Verdict: PASS or REJECT\n"
-        "2. Critical issues (logic bugs, cheated mocks, architecture/red-line violations, security risks within allowed_paths)\n"
-        "3. Brief summary (2-3 bullets; include Non-Blocking Notes if any)\n\n"
-        f"Worker: {w['name']} (role={w.get('role', '-')}, authored by {w['backend']}/{w.get('model') or 'default'})\n"
-        f"Hard-gate check: {'PASS' if chk['passed'] else 'FAIL'} | Violations: {chk['violations']} | Verify OK: {chk['verify_ok']}\n"
-        f"Changed files ({len(chk['changed_files'])}): {', '.join(chk['changed_files'])}\n"
-        + (f"\n--- TASK EXCERPT ---\n{task_excerpt}\n" if task_excerpt else "")
-        + (f"\n--- DIFF STAT ---\n{diff_stat}\n" if diff_stat else "")
-        + f"{arch_excerpt}\n\n"
-        + f"--- GIT DIFF ({'truncated' if is_truncated else 'complete'}) ---\n{diff_body}\n"
-    )
-
-    print(f"Running heterogeneous review for '{w['name']}' using {rev_backend}/{rev_model or 'default'}...")
     env = build_env()
-    if rev_backend == "codex":
-        cmd = ["codex", "exec", "--sandbox", "read-only"]
-        if rev_model:
-            cmd += ["-m", rev_model]
-        cmd.append(review_prompt)
-    elif rev_backend == "agy":
-        cmd = ["agy", "-p", review_prompt, "--mode", "plan", "--output-format", "text"]
-        if rev_model:
-            cmd += ["--model", rev_model]
-    elif rev_backend == "codebuddy":
-        cmd = ["codebuddy", "-p", "--permission-mode", "plan", "--output-format", "text"]
-        if rev_model:
-            cmd += ["--model", rev_model]
-        cmd.append(review_prompt)
-    else:
-        sys.exit(f"Error: unsupported review backend '{rev_backend}'")
-
     review_timeout = int(os.environ.get("AW_REVIEW_TIMEOUT", "300"))
-    try:
-        res = subprocess.run(
-            cmd,
-            cwd=str(wt),
-            env=env,
-            text=True,
-            capture_output=True,
-            timeout=review_timeout if review_timeout > 0 else None,
-        )
-        rc = res.returncode
-        output = (res.stdout or "").strip() or (res.stderr or "").strip()
-    except subprocess.TimeoutExpired:
-        rc = 124
-        output = f"[aw] review timed out after {review_timeout}s"
-
     review_log = base / "logs" / f"{w['name']}.review.txt"
-    review_log.write_text(output + "\n", encoding="utf-8")
-    verdict = parse_review_verdict(output)
+    attempt_notes: list[str] = []
+    final_rc = 1
+    final_output = ""
+    final_verdict = "UNKNOWN"
+    final_reviewer = ""
+
+    for idx, cand in enumerate(candidates):
+        rev_backend = cand["backend"]
+        rev_model = cand.get("model")
+        rev_effort = cand.get("effort")
+        reviewer_label = f"{rev_backend}/{rev_model or 'default'}"
+
+        if rev_backend == "agy":
+            readonly_rule = (
+                "Do NOT invoke any tools, do NOT edit any files, and do NOT run shell commands; the complete diff is inline below.\n"
+                if not is_truncated
+                else "Do NOT edit any files and do NOT run shell commands; if the inline diff is marked [TRUNCATED], inspect only what is strictly needed.\n"
+            )
+        else:
+            readonly_rule = (
+                "Do NOT edit any files or run mutating commands. If the inline diff is marked [TRUNCATED], you may use read-only inspection inside this worktree to read omitted lines before deciding.\n"
+            )
+
+        review_prompt = (
+            "You are an independent read-only code reviewer screening changes for a human architect.\n"
+            + readonly_rule
+            + "Scope & Contract Rules:\n"
+            f"- This worker is STRICTLY restricted to allowed_paths: {allowed_str}\n"
+            "- Do NOT reject the worker for architectural improvements that require editing frozen contracts or files outside allowed_paths; list those as Non-Blocking Notes instead.\n"
+            f"- {truncation_note}\n"
+            "Inspect the changes against the architecture/red-lines and reply concisely with:\n"
+            "1. Verdict: PASS or REJECT\n"
+            "2. Critical issues (logic bugs, cheated mocks, architecture/red-line violations, security risks within allowed_paths)\n"
+            "3. Brief summary (2-3 bullets; include Non-Blocking Notes if any)\n\n"
+            f"Worker: {w['name']} (role={w.get('role', '-')}, authored by {w['backend']}/{w.get('model') or 'default'})\n"
+            f"Hard-gate check: {'PASS' if chk['passed'] else 'FAIL'} | Violations: {chk['violations']} | Verify OK: {chk['verify_ok']}\n"
+            f"Changed files ({len(chk['changed_files'])}): {', '.join(chk['changed_files'])}\n"
+            + (f"\n--- TASK EXCERPT ---\n{task_excerpt}\n" if task_excerpt else "")
+            + (f"\n--- DIFF STAT ---\n{diff_stat}\n" if diff_stat else "")
+            + f"{arch_excerpt}\n\n"
+            + f"--- GIT DIFF ({'truncated' if is_truncated else 'complete'}) ---\n{diff_body}\n"
+        )
+
+        print(
+            f"Running heterogeneous review for '{w['name']}' using {reviewer_label}"
+            + (f" [effort:{rev_effort}]" if rev_effort else "")
+            + (f" (fallback {idx}/{len(candidates) - 1})" if idx > 0 else "")
+            + "..."
+        )
+        try:
+            cmd = build_review_cmd(rev_backend, rev_model, rev_effort, review_prompt)
+        except ValueError as e:
+            sys.exit(f"Error: {e}")
+
+        t0 = time.monotonic()
+        try:
+            res = subprocess.run(
+                cmd,
+                cwd=str(wt),
+                env=env,
+                text=True,
+                capture_output=True,
+                timeout=review_timeout if review_timeout > 0 else None,
+            )
+            rc = res.returncode
+            output = (res.stdout or "").strip() or (res.stderr or "").strip()
+        except subprocess.TimeoutExpired:
+            rc = 124
+            output = f"[aw] review timed out after {review_timeout}s"
+        except FileNotFoundError:
+            rc = 127
+            output = f"[aw] reviewer CLI '{rev_backend}' not found"
+        elapsed = time.monotonic() - t0
+
+        verdict = parse_review_verdict(output) if rc == 0 else "UNKNOWN"
+        final_rc = rc
+        final_output = output
+        final_verdict = verdict
+        final_reviewer = reviewer_label
+
+        if rc == 0 and verdict in ("PASS", "REJECT"):
+            record_model_health(
+                rev_backend,
+                rev_model,
+                "healthy",
+                source="review",
+                latency_s=elapsed,
+                cooldown_s=0,
+                detail=f"review '{w['name']}' -> {verdict}",
+            )
+            break
+
+        if rc != 0:
+            status_kind = "stalled" if rc == 124 else "unhealthy"
+            record_model_health(
+                rev_backend,
+                rev_model,
+                status_kind,
+                source="review",
+                latency_s=elapsed,
+                cooldown_s=cooldown_ttl_seconds(),
+                detail=f"review '{w['name']}' failed (rc={rc}, verdict={verdict})",
+            )
+        attempt_notes.append(f"{reviewer_label} failed (rc={rc}, verdict={verdict})")
+        if idx + 1 < len(candidates):
+            nxt = candidates[idx + 1]
+            print(
+                f"[warn] Reviewer {reviewer_label} failed (rc={rc}, verdict={verdict}); "
+                f"failing over to {nxt['backend']}/{nxt.get('model') or 'default'}...",
+                file=sys.stderr,
+            )
+
+    log_header = (
+        f"# reviewer={final_reviewer} rc={final_rc} verdict={final_verdict}\n"
+        + (f"# failed_attempts={'; '.join(attempt_notes)}\n" if attempt_notes else "")
+    )
+    review_log.write_text(log_header + "\n" + final_output + "\n", encoding="utf-8")
     w["last_review"] = {
         "reviewed_at": now_iso(),
-        "reviewer": f"{rev_backend}/{rev_model or 'default'}",
-        "exit_code": rc,
+        "reviewer": final_reviewer,
+        "exit_code": final_rc,
         "log": str(review_log),
-        "verdict": verdict,
+        "verdict": final_verdict,
+        "failed_attempts": attempt_notes,
     }
     save_worker(base, w)
-    print(output)
-    if rc != 0 or verdict == "UNKNOWN":
-        sys.exit(rc if rc != 0 else 2)
+    print(final_output)
+    if final_rc != 0 or final_verdict == "UNKNOWN":
+        sys.exit(final_rc if final_rc != 0 else 2)
 
 
 def list_all_workers(base: Path) -> list[dict]:
@@ -1700,7 +2079,7 @@ def cmd_ls(args: argparse.Namespace) -> None:
         print("No workers yet. Use 'aw spawn <name> --role core -p \"...\"' to start one.")
         return
 
-    header = f"{'NAME':<13} {'ROLE':<6} {'BEAD':<9} {'BACKEND/MODEL':<26} {'STATUS':<12} {'T':<2} {'FILES':<5} {'VIOL':<4} {'BRANCH'}"
+    header = f"{'NAME':<13} {'ROLE':<6} {'BEAD':<9} {'BACKEND/MODEL':<26} {'STATUS':<15} {'T':<2} {'FILES':<5} {'VIOL':<4} {'BRANCH'}"
     print(header)
     print("-" * len(header))
     for w in workers:
@@ -1710,9 +2089,18 @@ def cmd_ls(args: argparse.Namespace) -> None:
         bm = f"{w['backend']}/{w.get('model') or 'default'}"[:25]
         bead = (w.get("bead_id") or "-")[:8]
         print(
-            f"{w['name']:<13} {(w.get('role') or '-'):<6} {bead:<9} {bm:<26} {w['status']:<12} "
+            f"{w['name']:<13} {(w.get('role') or '-'):<6} {bead:<9} {bm:<26} {w['status']:<15} "
             f"{w.get('turns', 0):<2} {len(files):<5} {len(viol):<4} {w['branch']}"
         )
+
+
+def _format_wait_line(w: dict) -> str:
+    line = f"{w['name']}: {w['status']} (turn={w['turns']}, exit={w.get('last_exit_code')})"
+    if w["status"] == "TIMED_OUT_DIRTY":
+        wt = Path(w["worktree"])
+        n_files = len(changed_files(wt, w["base_branch"])) if wt.exists() else 0
+        line += f" [dirty_files={n_files}; run 'aw check {w['name']}' or 'aw send {w['name']} \"Verify and commit.\"']"
+    return line
 
 
 def cmd_wait(args: argparse.Namespace) -> None:
@@ -1732,7 +2120,7 @@ def cmd_wait(args: argparse.Namespace) -> None:
         return
     if not initially_running:
         for w in initial_workers:
-            print(f"{w['name']}: {w['status']} (turn={w['turns']}, exit={w.get('last_exit_code')})")
+            print(_format_wait_line(w))
         return
 
     # Only watch workers that were RUNNING at invocation time when --running or --any is used,
@@ -1746,11 +2134,11 @@ def cmd_wait(args: argparse.Namespace) -> None:
 
         if args.any and finished:
             for w in finished:
-                print(f"{w['name']}: {w['status']} (turn={w['turns']}, exit={w.get('last_exit_code')})")
+                print(_format_wait_line(w))
             return
         if not running:
             for w in workers:
-                print(f"{w['name']}: {w['status']} (turn={w['turns']}, exit={w.get('last_exit_code')})")
+                print(_format_wait_line(w))
             return
         if time.time() >= deadline:
             print(f"Timeout after {args.timeout}s. Still running: {[w['name'] for w in running]}")
@@ -1877,12 +2265,44 @@ def format_worker_summary(w: dict, wt: Path) -> str:
     return "(no summary)"
 
 
+def check_progress_doc_staleness(repo_root: Path) -> str | None:
+    """Return a reminder if docs/architecture.md exists but docs/progress.md is missing or behind HEAD."""
+    arch_doc = repo_root / "docs" / "architecture.md"
+    if not arch_doc.exists():
+        return None
+    progress_doc = repo_root / "docs" / "progress.md"
+    if not progress_doc.exists():
+        return (
+            "docs/progress.md is missing (docs/architecture.md exists). "
+            "Create and commit docs/progress.md after merging this wave."
+        )
+    last_prog = run_git(["log", "-1", "--format=%H", "--", "docs/progress.md"], repo_root, check=False).stdout.strip()
+    if not last_prog:
+        return "docs/progress.md exists but has not been committed yet. Commit it after post-merge regression."
+    behind_res = run_git(["rev-list", "--count", f"{last_prog}..HEAD"], repo_root, check=False)
+    if behind_res.returncode == 0:
+        try:
+            behind = int(behind_res.stdout.strip() or "0")
+        except ValueError:
+            behind = 0
+        if behind > 0:
+            branch = run_git(["rev-parse", "--abbrev-ref", "HEAD"], repo_root, check=False).stdout.strip() or "HEAD"
+            return (
+                f"docs/progress.md is {behind} commit(s) behind {branch}. "
+                "Update docs/progress.md from an architectural perspective after post-merge regression."
+            )
+    return None
+
+
 def cmd_report(args: argparse.Namespace) -> None:
     repo_root = get_repo_root()
     base = ensure_state_dirs(repo_root)
     workers = list_all_workers(base)
     if not workers:
         print("No workers found.")
+        prog_note = check_progress_doc_staleness(repo_root)
+        if prog_note:
+            print(f"\n[REMINDER] {prog_note}")
         return
 
     print("# Architect Exception Report\n")
@@ -1905,7 +2325,7 @@ def cmd_report(args: argparse.Namespace) -> None:
         rev_bad = rev_verdict in ("REJECT", "UNKNOWN")
 
         is_exc = (
-            w["status"] in ("FAILED", "RATE_LIMITED", "STALLED", "STOPPED")
+            w["status"] in ("FAILED", "TIMED_OUT_DIRTY", "RATE_LIMITED", "STALLED", "STOPPED")
             or bool(viol)
             or bool(sens)
             or bool(main_warns)
@@ -1926,6 +2346,11 @@ def cmd_report(args: argparse.Namespace) -> None:
             print(f"- **{w['name']}** (`{w.get('role', '-')}`, `{bm}`, status=`{w['status']}`, files={len(files)}, branch=`{w['branch']}`{b_str})")
             if w.get("last_error"):
                 print(f"  - Error: {w['last_error']}")
+            if w["status"] == "TIMED_OUT_DIRTY":
+                print(
+                    f"  - Hint: worktree already has {len(files)} changed file(s); "
+                    f"run `aw check {w['name']}` first, or `aw merge {w['name']} --auto-commit` if checks pass."
+                )
             if viol:
                 print(f"  - Out-of-bounds paths: {', '.join(viol)}")
             if sens:
@@ -1951,6 +2376,10 @@ def cmd_report(args: argparse.Namespace) -> None:
             b_str = f", bead={w['bead_id']}" if w.get("bead_id") else ""
             summary_line = format_worker_summary(w, Path(w["worktree"]))
             print(f"- **{w['name']}** (`{bm}`, status=`{w['status']}`, files={len(files)}, verify={v_str}{r_str}{b_str}) — {summary_line}")
+
+    prog_note = check_progress_doc_staleness(repo_root)
+    if prog_note:
+        print(f"\n## [REMINDER] Living Progress Doc\n- {prog_note}")
 
 
 def cmd_merge(args: argparse.Namespace) -> None:
@@ -1992,6 +2421,10 @@ def cmd_merge(args: argparse.Namespace) -> None:
 
     if args.delete:
         cleanup_worker(repo_root, base, w, force=True)
+
+    prog_note = check_progress_doc_staleness(repo_root)
+    if prog_note:
+        print(f"[REMINDER] {prog_note}")
 
 
 def cleanup_worker(repo_root: Path, base: Path, w: dict, force: bool = False) -> None:
@@ -2038,6 +2471,7 @@ def main() -> None:
     sp.add_argument("--role", choices=["core", "ui", "crud", "test"], default=None, help="Auto-route backend/model by task role")
     sp.add_argument("-b", "--backend", choices=["codex", "agy", "codebuddy", "pi", "claude"], default=None)
     sp.add_argument("-m", "--model", default=None)
+    sp.add_argument("--effort", choices=["low", "medium", "high", "xhigh"], default=None, help="Override reasoning effort (codex/codebuddy/agy)")
     sp.add_argument("--allow", default="", help="Comma-separated allowed path prefixes/globs")
     sp.add_argument("--verify", default=None, help="Verification command to run in worktree")
     sp.add_argument("--bead", default=None, help="Associated Beads (bd) issue ID")
@@ -2065,6 +2499,7 @@ def main() -> None:
     ho.add_argument("name")
     ho.add_argument("-b", "--backend", choices=["codex", "agy", "codebuddy", "pi", "claude"], default=None)
     ho.add_argument("-m", "--model", default=None)
+    ho.add_argument("--effort", choices=["low", "medium", "high", "xhigh"], default=None, help="Override reasoning effort on handoff/reset")
     ho.add_argument("--same-model", "--fresh", dest="same_model", action="store_true", help="Reset to a fresh session context while keeping the current backend/model")
     ho.add_argument("-p", "--prompt", default=None, help="Additional handoff instructions")
     ho.add_argument("--force", action="store_true", help="Stop the worker first if still RUNNING before handing off")
@@ -2075,6 +2510,7 @@ def main() -> None:
     rv.add_argument("name")
     rv.add_argument("-b", "--backend", choices=["codex", "agy", "codebuddy"], default=None)
     rv.add_argument("-m", "--model", default=None)
+    rv.add_argument("--no-fallback", action="store_true", help="Disable automatic heterogeneous reviewer failover on error/timeout")
     rv.set_defaults(func=cmd_review)
 
     ls = sub.add_parser("ls", help="List all workers and status")

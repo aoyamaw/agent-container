@@ -106,14 +106,15 @@ codebuddy
 
 `aw` 内置了按任务角色自动路由的默认映射（可通过 `aw routes` 查看，或在 `~/.config/aw/routes.json` 随时覆盖）：
 
-| 任务角色 (`--role`) | 默认主力 (`backend / model`) | 适用场景 | 限频/卡死一键接力链 (`aw handoff`) |
+| 任务角色 (`--role`) | 默认主力 (`backend / model / effort`) | 适用场景 | 限频/卡死一键接力链 (`aw handoff`) |
 | --- | --- | --- | --- |
-| `core` | `codex` / `gpt-6.2-sol` | 核心业务、并发锁/资金安全/强类型后端、复杂有状态模块 | `agy/claude-sonnet-5-5-medium` → `agy/claude-opus-5-5-medium` → `codebuddy/deepseek-v4.1-flash` |
-| `ui` | `agy` / `gemini-4-neon-medium` | 前端交互、跨多文件路由/网关整合、大上下文文档 | `agy/claude-sonnet-5-5-medium` → `codebuddy/deepseek-v4.1-flash` → `codebuddy/kimi-k3.1-pro` |
-| `crud` | `codebuddy` / `deepseek-v4.1-flash` (自动降级 `kimi-k3.1-pro`) | 常规接口/CLI/表单/薄适配器（帮 Codex & AGY 省 5h 额度） | `codebuddy/kimi-k3.1-pro` → `agy/gemini-3.8-flash-high` |
-| `test` | `agy` / `gemini-3.8-flash-high` | 单元测试、边界用例、辅助脚本（极速低耗） | `codebuddy/deepseek-v4.1-flash` → `codex/gpt-6-luna` |
+| `core` | `codex` / `gpt-6.2-sol` (`high`) | 核心业务、并发锁/资金安全/强类型后端、复杂有状态模块 | `agy/claude-sonnet-5-5-medium` → `agy/claude-opus-5-5-medium` → `codebuddy/deepseek-v4.1-flash (high)` |
+| `ui` | `agy` / `gemini-4-neon-medium` | 前端交互、跨多文件路由/网关整合、大上下文文档 | `agy/claude-sonnet-5-5-medium` → `codebuddy/deepseek-v4.1-flash (medium)` → `codebuddy/kimi-k3.1-pro (medium)` |
+| `crud` | `codebuddy` / `deepseek-v4.1-flash` (`high`, 自动降级 `kimi-k3.1-pro`) | 常规接口/CLI/表单/薄适配器（帮 Codex & AGY 省 5h 额度） | `codebuddy/kimi-k3.1-pro (high)` → `agy/gemini-3.8-flash-high` |
+| `test` | `codebuddy` / `deepseek-v4.1-flash` (`high`, 自动降级 `kimi-k3.1-pro`) | 单元测试、边界用例、辅助脚本（快且高性价比） | `agy/gemini-3.8-flash-high` → `codex/gpt-6-luna (medium)` |
 
-- **异构交叉初筛（`aw review <name>`）**：绝不自己审自己——`codex` 写的代码由 `agy/gemini-3.8-flash-high` 初筛；`agy` / `codebuddy` 写的代码由 `codex/codex-auto-review` 初筛。
+- **按任务推理力度（`--effort`）**：`aw spawn` / `aw handoff` 支持 `--effort <low|medium|high|xhigh>`，自动适配三池 CLI 参数。
+- **异构交叉初筛与自动故障切换（`aw review <name>`）**：绝不自己审自己——`codex` 产出主审 `codebuddy/deepseek-v4.1-flash (high)`（备选 `agy/gemini-3.8-flash-high` → `codebuddy/kimi-k3.1-pro`）；`agy` / `codebuddy` 产出主审 `codex/codex-auto-review (high)`（备选 `codex/gpt-6-luna (medium)` → 第三池）。审查超时/报错/`UNKNOWN` 时自动故障切换（可传 `--no-fallback` 关闭）。
 
 ### 双模式设计（已内置为 `leader-orchestrator` Skill，人类可读中文版见 [README.zh-CN.md](home/.agents/skills/leader-orchestrator/README.zh-CN.md)）
 
@@ -177,7 +178,7 @@ aw rm core-impl --force
 
 ### Worktree 依赖与 `.env` 自动初始化（`.aw.json`）
 
-`aw spawn` 默认会自动将主仓库中被 `.gitignore` 忽略的 `node_modules` / `.venv` / `venv` 软链进新 worktree（零重复安装开销）。对于 Monorepo、Prisma 或需要拷贝 `.env.local` 的全栈项目，可在仓库根目录放一份 `.aw.json`（或直接传 `--setup "<cmd>"`）：
+`aw spawn` 默认会自动将主仓库中被 `.gitignore` 忽略的 `node_modules` / `.venv` / `venv` 软链进新 worktree（零重复安装开销）；当 `--allow` 包含 JS 依赖清单（`package.json`、`pnpm-lock.yaml` 等）时，会自动隔离 `node_modules`（优先 `pnpm install --offline`）防止改脏主仓库依赖。对于 Monorepo、Prisma 或需要拷贝 `.env.local` 的全栈项目，可在仓库根目录放一份 `.aw.json`（或直接传 `--setup "<cmd>"`）：
 
 ```json
 {
